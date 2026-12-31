@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#10142b">
+<title>STAR DASH｜星際閃躲</title>
+<style>
+  :root{color-scheme:dark;--bg:#10142b;--panel:#1b2142;--pink:#ff6fae;--cyan:#70e5ff;--gold:#ffd66b}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:radial-gradient(circle at 50% 0%,#30376d 0,#171c3b 38%,#0c1024 100%);font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;color:#fff}
+  .game{width:min(100%,520px);text-align:center}
+  h1{margin:0;font-size:clamp(2rem,7vw,3rem);letter-spacing:3px;text-shadow:0 0 24px #70e5ff66}
+  .sub{margin:4px 0 16px;color:#b9c5ed;font-size:.95rem}
+  .hud{display:flex;justify-content:space-between;gap:10px;margin:0 0 10px}
+  .stat{flex:1;padding:9px 12px;border:1px solid #ffffff20;border-radius:13px;background:#ffffff0c}
+  .stat small{display:block;color:#aeb9e3;font-size:.75rem}
+  .stat strong{font-size:1.25rem}
+  .arena-wrap{position:relative;padding:8px;border-radius:20px;background:linear-gradient(135deg,#70e5ff55,#ff6fae44);box-shadow:0 18px 55px #0007}
+  canvas{display:block;width:100%;height:auto;border-radius:14px;background:#080d20;touch-action:none}
+  .overlay{position:absolute;inset:8px;display:grid;place-items:center;padding:20px;border-radius:14px;background:#080d20c9;backdrop-filter:blur(5px)}
+  .overlay.hidden{display:none}
+  .dialog{max-width:330px}
+  .dialog h2{font-size:1.8rem;margin:0 0 8px}
+  .dialog p{color:#c5cdef;line-height:1.6;margin:0 0 18px}
+  button{border:0;border-radius:999px;padding:12px 24px;font:700 1rem inherit;cursor:pointer;color:#10142b;background:linear-gradient(100deg,var(--gold),#ff9eae);box-shadow:0 5px 18px #ff9eae44}
+  button:active{transform:scale(.97)}
+  .controls{display:flex;justify-content:center;gap:16px;margin-top:13px}
+  .move{width:74px;height:48px;padding:0;font-size:1.3rem;background:#ffffff16;color:#fff;border:1px solid #ffffff2c;box-shadow:none;touch-action:none}
+  .tip{margin:12px 0 0;color:#9da9d5;font-size:.8rem}
+</style>
+</head>
+<body>
+<main class="game">
+  <h1>STAR DASH</h1>
+  <p class="sub">星際閃躲・收集星星，避開隕石！</p>
+  <section class="hud" aria-label="遊戲資訊">
+    <div class="stat"><small>分數 SCORE</small><strong id="score">0</strong></div>
+    <div class="stat"><small>生命 LIVES</small><strong id="lives">❤️❤️❤️</strong></div>
+    <div class="stat"><small>最高分 BEST</small><strong id="best">0</strong></div>
+  </section>
+  <div class="arena-wrap">
+    <canvas id="game" width="480" height="600" aria-label="星際閃躲遊戲畫面"></canvas>
+    <div class="overlay" id="overlay">
+      <div class="dialog">
+        <h2 id="headline">準備出發！</h2>
+        <p id="message">左右移動太空船，收集金色星星。小心紅色隕石，撐得越久分數越高！</p>
+        <button id="start">開始遊戲</button>
+      </div>
+    </div>
+  </div>
+  <div class="controls">
+    <button class="move" id="left" aria-label="向左">◀</button>
+    <button class="move" id="right" aria-label="向右">▶</button>
+  </div>
+  <p class="tip">電腦：← → 或 A / D　｜　手機：按住左右按鈕</p>
+</main>
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const W = canvas.width, H = canvas.height;
+  let player, objects, score, lives, running, last, spawn, keys, best, animation;
+  best = Number(localStorage.getItem('starDashBest') || 0);
+  $('best').textContent = best;
+  const stars = Array.from({length:75}, () => ({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.7+.4,s:Math.random()*.7+.25}));
+
+  function reset(){
+    player={x:W/2,y:H-65,w:34,h:38,speed:6.2};
+    objects=[];score=0;lives=3;spawn=0;last=0;keys={left:false,right:false};
+    updateHud(); draw();
+  }
+  function updateHud(){
+    $('score').textContent=score;
+    $('lives').textContent='❤️'.repeat(lives)+'🖤'.repeat(3-lives);
+    $('best').textContent=best;
+  }
+  function spawnObject(){
+    const isStar=Math.random()<.34;
+    const r=isStar?13:16+Math.random()*8;
+    objects.push({x:24+Math.random()*(W-48),y:-30,r,type:isStar?'star':'rock',speed:(isStar?2.8:2.5)+Math.random()*1.8+Math.min(score/350,3),spin:Math.random()*6});
+  }
+  function circleRect(o,p){
+    const x=Math.max(p.x-p.w/2,Math.min(o.x,p.x+p.w/2));
+    const y=Math.max(p.y-p.h/2,Math.min(o.y,p.y+p.h/2));
+    return (o.x-x)**2+(o.y-y)**2<o.r**2;
+  }
+  function drawShip(){
+    ctx.save();ctx.translate(player.x,player.y);
+    ctx.shadowBlur=18;ctx.shadowColor='#70e5ff';
+    ctx.fillStyle='#70e5ff';ctx.beginPath();ctx.moveTo(0,-22);ctx.lineTo(17,17);ctx.lineTo(0,10);ctx.lineTo(-17,17);ctx.closePath();ctx.fill();
+    ctx.shadowBlur=0;ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(0,-3,5,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#ff9eae';ctx.beginPath();ctx.moveTo(-7,16);ctx.lineTo(0,29+Math.random()*5);ctx.lineTo(7,16);ctx.fill();ctx.restore();
+  }
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+    ctx.fillStyle='#080d20';ctx.fillRect(0,0,W,H);
+    for(const s of stars){ctx.fillStyle=`rgba(210,230,255,${.35+s.r/3})`;ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,Math.PI*2);ctx.fill();if(running)s.y=(s.y+s.s)%H;}
+    // distant planet
+    ctx.fillStyle='#27315d';ctx.beginPath();ctx.arc(390,105,45,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle='#52608e';ctx.lineWidth=5;ctx.beginPath();ctx.ellipse(390,105,65,17,-.3,0,Math.PI*2);ctx.stroke();
+    for(const o of objects){
+      ctx.save();ctx.translate(o.x,o.y);ctx.rotate(o.spin);
+      if(o.type==='star'){
+        ctx.shadowBlur=18;ctx.shadowColor='#ffd66b';ctx.fillStyle='#ffd66b';ctx.beginPath();
+        for(let i=0;i<10;i++){let a=-Math.PI/2+i*Math.PI/5,rr=i%2?o.r*.45:o.r;ctx.lineTo(Math.cos(a)*rr,Math.sin(a)*rr);}
+        ctx.closePath();ctx.fill();
+      }else{
+        ctx.fillStyle='#e76b78';ctx.shadowBlur=12;ctx.shadowColor='#e76b78';ctx.beginPath();
+        for(let i=0;i<9;i++){let a=i*Math.PI*2/9,rr=o.r*(.78+((i*7)%3)*.1);ctx.lineTo(Math.cos(a)*rr,Math.sin(a)*rr);}
+        ctx.closePath();ctx.fill();ctx.fillStyle='#ffb0a4';ctx.fillRect(-4,-3,5,4);
+      }
+      ctx.restore();
+    }
+    drawShip();
+  }
+  function endGame(){
+    running=false;cancelAnimationFrame(animation);
+    if(score>best){best=score;localStorage.setItem('starDashBest',best);}
+    updateHud();$('headline').textContent='任務結束！';$('message').textContent=`這次得到 ${score} 分。再試一次，挑戰你的最高紀錄吧！`;
+    $('start').textContent='再玩一次';$('overlay').classList.remove('hidden');
+  }
+  function loop(t){
+    if(!running)return;
+    const dt=Math.min((t-last)/16.67||1,2);last=t;
+    if(keys.left)player.x-=player.speed*dt;
+    if(keys.right)player.x+=player.speed*dt;
+    player.x=Math.max(22,Math.min(W-22,player.x));
+    spawn+=dt;
+    if(spawn>Math.max(24,55-score/18)){spawn=0;spawnObject();}
+    for(let i=objects.length-1;i>=0;i--){
+      const o=objects[i];o.y+=o.speed*dt;o.spin+=.025*dt;
+      if(circleRect(o,player)){
+        if(o.type==='star'){score+=10;objects.splice(i,1);continue;}
+        lives--;objects.splice(i,1);updateHud();
+        if(lives<=0){endGame();return;}
+        continue;
+      }
+      if(o.y>H+35)objects.splice(i,1);
+    }
+    // Small survival bonus
+    if(Math.floor(t/1500)!==Math.floor((t-dt*16.67)/1500))score++;
+    updateHud();draw();animation=requestAnimationFrame(loop);
+  }
+  function start(){
+    cancelAnimationFrame(animation);reset();running=true;$('overlay').classList.add('hidden');animation=requestAnimationFrame(loop);
+  }
+  $('start').addEventListener('click',start);
+  window.addEventListener('keydown',e=>{
+    if(['ArrowLeft','ArrowRight','a','A','d','D',' '].includes(e.key))e.preventDefault();
+    if(e.key==='ArrowLeft'||e.key.toLowerCase()==='a')keys.left=true;
+    if(e.key==='ArrowRight'||e.key.toLowerCase()==='d')keys.right=true;
+    if(e.key===' '&&!running)start();
+  });
+  window.addEventListener('keyup',e=>{
+    if(e.key==='ArrowLeft'||e.key.toLowerCase()==='a')keys.left=false;
+    if(e.key==='ArrowRight'||e.key.toLowerCase()==='d')keys.right=false;
+  });
+  function bindHold(id,dir){
+    const el=$(id);
+    el.addEventListener('pointerdown',e=>{e.preventDefault();keys[dir]=true;el.setPointerCapture(e.pointerId);});
+    ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>el.addEventListener(ev,()=>keys[dir]=false));
+  }
+  bindHold('left','left');bindHold('right','right');
+  reset();
+})();
+</script>
+</body>
+</html>
